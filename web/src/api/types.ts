@@ -48,6 +48,7 @@ export interface AdminSessionRow {
   level: string
   status: string
   asked: number
+  answered?: number
   planned: number
   created_at: string
 }

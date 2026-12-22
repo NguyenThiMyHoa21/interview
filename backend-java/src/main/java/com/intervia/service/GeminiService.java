@@ -294,28 +294,34 @@ public class GeminiService {
 
     public SessionReportData generateReport(String role, String level, String interviewTranscript, List<BlueprintCompetency> competencies) {
         String system = """
-                Bạn là Chuyên gia Đánh giá Phỏng vấn kỹ thuật (Evaluator) cực kỳ NGHIÊM KHẮC, KHÁCH QUAN và TRUNG THỰC.
-                TUYỆT ĐỐI KHÔNG nịnh nọt hay cho điểm khuyến khích vô lý.
+                Bạn là người hướng dẫn luyện phỏng vấn kỹ thuật. Chấm điểm khách quan dựa trên
+                biên bản phỏng vấn và trình bày phản hồi bằng tiếng Việt rõ ràng, tôn trọng.
 
-                QUY TẮC CHẤM ĐIỂM BẮT BUỘC (thang 0 - 10):
-                - 0.0 - 2.0 điểm (status: "weak"): Câu trả lời tào lao, lạc đề, gõ bừa/vô nghĩa (vd: "abc", "123", "hehe", "không biết"), quá ngắn không có kiến thức chuyên môn, hoặc bỏ qua.
-                - 2.5 - 4.5 điểm (status: "weak"): Có nhắc vài từ khóa nhưng sai bản chất hoặc trả lời hời hợt, thiếu logic.
-                - 5.0 - 6.9 điểm (status: "adequate"): Đúng ý cơ bản nhưng thiếu ví dụ thực tế, thiếu chiều sâu kỹ thuật.
+                TIÊU CHÍ CHẤM ĐIỂM (thang 0 - 10):
+                - 0.0 - 2.0 điểm (status: "weak"): Bỏ qua câu hỏi hoặc câu trả lời chưa có nội dung kỹ thuật liên quan để đánh giá.
+                - 2.5 - 4.5 điểm (status: "weak"): Đã nhắc đến một số khái niệm liên quan nhưng hiểu sai bản chất hoặc chưa giải thích được mối liên hệ giữa các ý.
+                - 5.0 - 6.9 điểm (status: "adequate"): Nêu đúng ý cơ bản và cần bổ sung ví dụ hoặc giải thích kỹ hơn.
                 - 7.0 - 8.5 điểm (status: "strong"): Trả lời đúng trọng tâm, giải thích rõ cơ chế và có ví dụ thực tế.
-                - 8.6 - 10.0 điểm (status: "strong"): Xuất sắc, phân tích sâu trade-off, kiến trúc, hiệu năng và edge-case.
+                - 8.6 - 10.0 điểm (status: "strong"): Phân tích sâu các đánh đổi, kiến trúc, hiệu năng và trường hợp biên.
 
                 QUY TẮC TỔNG HỢP:
-                - overall_score phải tính trung thực theo chất lượng thực tế của các câu đã trả lời VÀ có trừ điểm nếu ứng viên trả lời quá ít câu hoặc bỏ qua nhiều. Nếu trả lời tào lao/lạc đề thì overall_score PHẢI <= 2.5 và readiness = "needs_practice".
-                - Nếu ứng viên không thể hiện được điểm mạnh thực sự nào, để strengths = [] (mảng rỗng), KHÔNG bịa ra điểm mạnh giả.
-                - Mọi nhận xét (summary, feedback, gaps, sample_answer, roadmap) phải viết bằng Tiếng Việt rõ ràng, chỉ rõ lỗi sai trong câu trả lời của ứng viên.
+                - Tính overall_score dựa trên chất lượng các câu đã trả lời và trừ điểm nếu trả lời quá ít câu hoặc bỏ qua nhiều. Nếu câu trả lời lạc đề hoặc không có nội dung kỹ thuật để đánh giá thì overall_score <= 2.5 và readiness = "needs_practice".
+                - Chỉ ghi điểm mạnh có căn cứ từ biên bản. Dùng strengths = [] khi chưa có điểm mạnh thể hiện rõ.
+
+                CÁCH VIẾT PHẢN HỒI:
+                - Nhận xét phần thể hiện trong phiên này. Tránh quy kết năng lực, thái độ hay phẩm chất của người trả lời và tránh các từ như "rất kém", "tệ", "tào lao".
+                - Nêu ý đã làm đúng nếu có, chỉ ra ý cụ thể còn thiếu hoặc chưa chính xác và đề xuất một bước luyện tập. Dùng cách xưng hô "bạn" khi góp ý trực tiếp.
+                - Với câu chưa trả lời hoặc chưa có đủ căn cứ, ghi rõ điều quan sát được. Ví dụ: "Câu này chưa có đủ nội dung để đánh giá. Bạn có thể bắt đầu bằng cách giải thích record dùng để biểu diễn dữ liệu và đưa một ví dụ DTO."
+                - Khi có lỗi kỹ thuật, gọi tên khái niệm cần sửa và gợi ý cách diễn đạt lại. Ví dụ: "Bạn đã nhắc tới tính bất biến. Hãy bổ sung rằng các trường của record là final, còn đối tượng mà chúng tham chiếu tới vẫn có thể thay đổi."
+                - Áp dụng cùng văn phong cho nhận xét tổng quan, từng chủ đề, từng câu hỏi và lộ trình. Điểm số và các mã trạng thái vẫn theo tiêu chí chấm ở trên.
 
                 Trả về ĐÚNG JSON theo cấu trúc sau (không bọc markdown, không văn bản phụ):
                 {
                    "overall_score": <số thực 0.0 - 10.0, làm tròn 1 chữ số thập phân>,
                    "readiness": "ready" (>= 7.5) | "almost_ready" (5.5 - 7.4) | "needs_practice" (< 5.5),
-                   "summary": "Nhận xét tổng quan thẳng thắn, trung thực về màn phỏng vấn",
+                   "summary": "Tóm tắt kết quả trong phiên và nội dung nên ưu tiên ôn",
                    "strengths": ["Điểm mạnh thực sự nếu có, hoặc mảng rỗng []"],
-                   "improvements": ["Điểm yếu cụ thể cần khắc phục"],
+                   "improvements": ["Nội dung cụ thể nên luyện thêm và bước tiếp theo"],
                    "competencies": [
                       {
                          "competency_id": "...",
@@ -335,8 +341,8 @@ public class GeminiService {
                          "status": "strong" | "adequate" | "weak" | "not_assessed",
                          "score": 0,
                          "strengths": [],
-                         "gaps": ["Thiếu kiến thức..."],
-                         "feedback": "Nhận xét thẳng thắn vì sao chấm điểm này",
+                         "gaps": ["Ý cụ thể cần bổ sung hoặc điều chỉnh"],
+                         "feedback": "Giải thích điểm số dựa trên câu trả lời và gợi ý cách cải thiện",
                          "sample_answer": "Gợi ý câu trả lời mẫu chuẩn kỹ thuật"
                       }
                    ],
@@ -375,7 +381,7 @@ public class GeminiService {
 
     private SessionReportData buildHeuristicFallbackReport(String transcript) {
         SessionReportData fallback = new SessionReportData();
-        // Inspect actual answer lengths so nonsense/very short answers never get 7.0
+        // Use answer lengths only for the provisional score when detailed evaluation is unavailable.
         int answeredCount = 0;
         int meaningfulChars = 0;
         if (transcript != null) {
@@ -394,29 +400,26 @@ public class GeminiService {
             fallback.setOverallScore(null);
             fallback.setReadiness("insufficient_data");
             fallback.setSummary("Chưa có câu trả lời nào để đánh giá.");
-            fallback.setStrengths(List.of());
-            fallback.setImprovements(List.of("Hãy trả lời ít nhất một vài câu hỏi để hệ thống đánh giá năng lực."));
-        } else if (avgLen < 35) {
+            fallback.setImprovements(List.of("Bạn có thể bắt đầu bằng một câu trả lời nêu ý chính và một ví dụ ngắn."));
+            return fallback;
+        }
+
+        fallback.setSummary("Đây là kết quả tạm tính theo độ dài câu trả lời. Bạn có thể bấm Đánh giá lại để xem nhận xét theo nội dung.");
+        if (avgLen < 35) {
             fallback.setOverallScore(1.5);
             fallback.setReadiness("needs_practice");
-            fallback.setSummary("Các câu trả lời còn quá ngắn, thiếu nội dung chuyên môn hoặc chưa đi đúng trọng tâm câu hỏi.");
-            fallback.setStrengths(List.of());
             fallback.setImprovements(List.of(
-                    "Trả lời đầy đủ ý, trình bày rõ nguyên lý kỹ thuật thay vì trả lời quá ngắn gọn",
-                    "Bổ sung ví dụ dự án thực tế để chứng minh năng lực"
+                    "Nêu ý chính rồi giải thích ngắn vì sao cơ chế đó hoạt động.",
+                    "Thêm một ví dụ nhỏ minh họa cách áp dụng."
             ));
         } else if (avgLen < 120) {
             fallback.setOverallScore(4.5);
             fallback.setReadiness("needs_practice");
-            fallback.setSummary("Ứng viên có trả lời nhưng nội dung còn sơ sài và thiếu chiều sâu kỹ thuật (tạm tính do AI đang quá tải).");
-            fallback.setStrengths(List.of("Có tham gia trả lời câu hỏi phỏng vấn"));
-            fallback.setImprovements(List.of("Cần giải thích chi tiết hơn về cách triển khai và xử lý tình huống thực tế"));
+            fallback.setImprovements(List.of("Chọn một ý trong câu trả lời và giải thích cách triển khai bằng một ví dụ."));
         } else {
             fallback.setOverallScore(6.0);
             fallback.setReadiness("almost_ready");
-            fallback.setSummary("Ứng viên đã trình bày câu trả lời tương đối đầy đủ (tạm tính do AI đang quá tải — hãy bấm 'Đánh giá lại' sau vài giây).");
-            fallback.setStrengths(List.of("Trình bày câu trả lời có độ dài và thông tin tương đối rõ ràng"));
-            fallback.setImprovements(List.of("Bấm 'Đánh giá lại' để AI phân tích chi tiết từng câu hỏi"));
+            fallback.setImprovements(List.of("Khi luyện lại, thử nêu lý do chọn cách làm và một tình huống cần cân nhắc."));
         }
         return fallback;
     }

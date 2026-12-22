@@ -106,17 +106,19 @@ public class AuthService {
         return "USER";
     }
 
-    public UserOut signup(Credentials creds, HttpServletResponse response) {
-        String email = normalizeEmail(creds != null ? creds.getEmail() : null);
+    public UserOut signup(Credentials creds) {
+        String enteredEmail = creds != null && creds.getEmail() != null ? creds.getEmail().trim() : "";
+        String email = normalizeEmail(enteredEmail);
         String password = creds != null && creds.getPassword() != null ? creds.getPassword() : "";
 
         Map<String, String> fieldErrors = new LinkedHashMap<>();
-        if (email.isEmpty() || !email.matches("^\\S+@\\S+\\.\\S+$")) {
+        if (!hasPrintableAscii(enteredEmail)) {
+            fieldErrors.put("email", "Email cần viết bằng ký tự không dấu.");
+        } else if (!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
             fieldErrors.put("email", "Email chưa đúng định dạng.");
         }
-        if (password.length() < MIN_PASSWORD_LENGTH) {
-            fieldErrors.put("password", "Mật khẩu cần ít nhất " + MIN_PASSWORD_LENGTH + " ký tự.");
-        }
+        String passwordError = newPasswordError(password);
+        if (passwordError != null) fieldErrors.put("password", passwordError);
         if (!fieldErrors.isEmpty()) {
             throw new ApiException("validation_error", HttpStatus.UNPROCESSABLE_ENTITY, "Thông tin đăng ký chưa hợp lệ.", fieldErrors);
         }
@@ -141,7 +143,6 @@ public class AuthService {
                 .build();
         userRepository.save(doc);
 
-        createSessionAndSetCookie(doc.getId(), response);
         return new UserOut(toUserView(doc));
     }
 
@@ -214,9 +215,8 @@ public class AuthService {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         if (email.isEmpty()) fieldErrors.put("email", "Nhập email.");
         if (code.length() != 6) fieldErrors.put("code", "Mã xác nhận gồm 6 chữ số.");
-        if (newPassword.length() < MIN_PASSWORD_LENGTH) {
-            fieldErrors.put("new_password", "Mật khẩu mới cần ít nhất " + MIN_PASSWORD_LENGTH + " ký tự.");
-        }
+        String passwordError = newPasswordError(newPassword);
+        if (passwordError != null) fieldErrors.put("new_password", passwordError);
         if (!fieldErrors.isEmpty()) {
             throw new ApiException("validation_error", HttpStatus.UNPROCESSABLE_ENTITY, "Thông tin đặt lại mật khẩu chưa hợp lệ.", fieldErrors);
         }
@@ -259,10 +259,10 @@ public class AuthService {
             throw new ApiException("validation_error", HttpStatus.UNPROCESSABLE_ENTITY,
                     "Mật khẩu hiện tại không đúng.", Map.of("current_password", "Mật khẩu hiện tại không đúng."));
         }
-        if (newPassword.length() < MIN_PASSWORD_LENGTH) {
+        String passwordError = newPasswordError(newPassword);
+        if (passwordError != null) {
             throw new ApiException("validation_error", HttpStatus.UNPROCESSABLE_ENTITY,
-                    "Mật khẩu mới cần ít nhất " + MIN_PASSWORD_LENGTH + " ký tự.",
-                    Map.of("new_password", "Mật khẩu mới cần ít nhất " + MIN_PASSWORD_LENGTH + " ký tự."));
+                    passwordError, Map.of("new_password", passwordError));
         }
 
         user.setPasswordHash(hashPassword(newPassword));
@@ -362,6 +362,19 @@ public class AuthService {
                 .maxAge(0)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private static boolean hasPrintableAscii(String value) {
+        return value.chars().allMatch(ch -> ch >= ' ' && ch <= '~');
+    }
+
+    private static String newPasswordError(String password) {
+        if (!hasPrintableAscii(password)) {
+            return "Mật khẩu cần dùng chữ không dấu, số hoặc ký tự bàn phím thông dụng.";
+        }
+        return password.length() < MIN_PASSWORD_LENGTH
+                ? "Mật khẩu cần ít nhất " + MIN_PASSWORD_LENGTH + " ký tự."
+                : null;
     }
 
     private String normalizeEmail(String email) {

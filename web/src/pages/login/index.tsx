@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { ApiError } from '@/api/client'
 import { useLogin, useMe, useSignup } from '@/api/hooks'
 import { LIMITS } from '@/api/types'
@@ -7,9 +7,17 @@ import { Card } from '@/components/Card'
 import { Button } from '@/components/ui/button'
 import { PasswordInput } from '@/components/PasswordInput'
 import { Input } from '@/components/ui/input'
+import {
+  EMAIL_CHARACTERS_ERROR,
+  PASSWORD_CHARACTERS_ERROR,
+  hasUnsupportedCharacters,
+  newPasswordError,
+} from '@/features/auth/credentials'
 import { NEXT_PARAM, safeNextPath } from '@/features/auth/next-path'
+import { useCredentialInput } from '@/features/auth/use-credential-input'
 import { Field } from '@/features/library/fields'
 import { errorMessage } from '@/lib/errors'
+import { notifySaved } from '@/lib/notify'
 
 type Kind = 'login' | 'signup'
 type FieldName = 'email' | 'password' | 'confirm'
@@ -39,6 +47,7 @@ export const SignupPage = () => <AuthPage kind="signup" />
 
 function AuthPage({ kind }: { kind: Kind }) {
   const me = useMe()
+  const location = useLocation()
   const [params] = useSearchParams()
   const next = safeNextPath(params.get(NEXT_PARAM))
 
@@ -53,8 +62,7 @@ function AuthPage({ kind }: { kind: Kind }) {
       </div>
       <Card className="grid gap-5 p-6">
         <h1 className="text-lg font-semibold text-ink">{TEXT[kind].title}</h1>
-        {/* key: a fresh form when switching between the two pages. */}
-        <AuthForm key={kind} kind={kind} next={next} />
+        <AuthForm key={`${kind}:${location.key}`} kind={kind} next={next} />
       </Card>
       <p className="text-center text-sm text-ink2">
         {TEXT[kind].switchText}{' '}
@@ -76,28 +84,69 @@ function AuthForm({ kind, next }: { kind: Kind; next: string }) {
   const navigate = useNavigate()
   const login = useLogin()
   const signup = useSignup()
-  const mutation = kind === 'login' ? login : signup
+  const isLogin = kind === 'login'
+  const mutation = isLogin ? login : signup
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  // Ask browsers to wait for interaction before filling credentials on a fresh login page.
+  const [emailFocused, setEmailFocused] = useState(false)
+  const [passwordFocused, setPasswordFocused] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
+  const emailInput = useCredentialInput(
+    email,
+    (value) => {
+      setEmail(value)
+      if (errors.email) setErrors((current) => ({ ...current, email: undefined }))
+    },
+    isLogin,
+  )
+  const passwordInput = useCredentialInput(
+    password,
+    (value) => {
+      setPassword(value)
+      if (errors.password) setErrors((current) => ({ ...current, password: undefined }))
+    },
+    isLogin,
+  )
+  const confirmInput = useCredentialInput(confirm, setConfirm)
+  const enteredEmail = email.trim()
+  const emailHasUnsupportedCharacters = !isLogin && hasUnsupportedCharacters(enteredEmail)
+  const passwordHasUnsupportedCharacters = !isLogin && hasUnsupportedCharacters(password)
+  const emailError =
+    emailInput.blocked || emailHasUnsupportedCharacters ? EMAIL_CHARACTERS_ERROR : errors.email
+  const passwordError =
+    passwordInput.blocked || passwordHasUnsupportedCharacters
+      ? PASSWORD_CHARACTERS_ERROR
+      : errors.password
+  const confirmError = confirmInput.blocked ? PASSWORD_CHARACTERS_ERROR : errors.confirm
+  const emailPattern = isLogin ? /^\S+@\S+\.\S+$/ : /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
   const validate = (): Errors => ({
-    email: !email.trim()
-      ? 'Nhập email.'
-      : !/^\S+@\S+\.\S+$/.test(email.trim())
-        ? 'Email chưa đúng dạng, vd: ten@example.com.'
+    email:
+      emailInput.blocked || emailHasUnsupportedCharacters
+        ? EMAIL_CHARACTERS_ERROR
+        : !enteredEmail
+          ? 'Nhập email.'
+          : !emailPattern.test(enteredEmail)
+            ? 'Email chưa đúng dạng, ví dụ ten@example.com.'
+            : undefined,
+    // Verify existing passwords exactly as entered, including passwords set before this policy.
+    password: passwordInput.blocked
+      ? PASSWORD_CHARACTERS_ERROR
+      : !password
+        ? 'Nhập mật khẩu.'
+        : isLogin
+          ? undefined
+          : newPasswordError(password),
+    confirm: confirmInput.blocked
+      ? PASSWORD_CHARACTERS_ERROR
+      : !isLogin && confirm !== password
+        ? 'Mật khẩu nhập lại không khớp.'
         : undefined,
-    // Login only checks it is there: the rules are the server's, and the error stays generic.
-    password: !password
-      ? 'Nhập mật khẩu.'
-      : kind === 'signup' && password.length < LIMITS.passwordMinChars
-        ? `Mật khẩu cần ít nhất ${LIMITS.passwordMinChars} ký tự.`
-        : undefined,
-    confirm:
-      kind === 'signup' && confirm !== password ? 'Mật khẩu nhập lại không khớp.' : undefined,
   })
 
   const showErrors = (found: Errors) => {
@@ -115,9 +164,25 @@ function AuthForm({ kind, next }: { kind: Kind; next: string }) {
     if (Object.values(found).some(Boolean)) return showErrors(found)
     setErrors({})
     mutation.mutate(
-      { email: email.trim(), password },
+      { email: enteredEmail, password },
       {
-        onSuccess: () => navigate(next, { replace: true }),
+        onSuccess: () => {
+          setEmail('')
+          setPassword('')
+          setConfirm('')
+          if (isLogin) {
+            navigate(next, { replace: true })
+            return
+          }
+          notifySaved('Đăng ký thành công. Bạn có thể đăng nhập bằng tài khoản vừa tạo.')
+          navigate(
+            {
+              pathname: '/login',
+              search: next === '/' ? '' : `?${NEXT_PARAM}=${encodeURIComponent(next)}`,
+            },
+            { replace: true },
+          )
+        },
         onError: (err) => {
           if (err instanceof ApiError && err.code === 'validation_error' && err.fields)
             return showErrors({ email: err.fields.email, password: err.fields.password })
@@ -129,37 +194,47 @@ function AuthForm({ kind, next }: { kind: Kind; next: string }) {
 
   const pending = mutation.isPending
   return (
-    <form ref={formRef} onSubmit={submit} noValidate className="grid gap-4">
-      <Field label="Email" error={errors.email}>
+    <form
+      ref={formRef}
+      onSubmit={submit}
+      autoComplete={isLogin ? 'off' : undefined}
+      noValidate
+      className="grid gap-4"
+    >
+      <Field label="Email" error={emailError}>
         {({ id, describedBy }) => (
           <Input
             id={id}
             type="email"
-            autoComplete={kind === 'login' ? 'username' : 'email'}
+            autoComplete={isLogin ? 'off' : 'email'}
             autoCapitalize="none"
             spellCheck={false}
             value={email}
-            readOnly={pending}
-            aria-invalid={errors.email ? true : undefined}
+            readOnly={pending || (isLogin && !emailFocused)}
+            aria-invalid={emailError ? true : undefined}
             aria-describedby={describedBy}
-            onChange={(e) => setEmail(e.target.value)}
+            onFocus={() => setEmailFocused(true)}
+            onChange={emailInput.onChange}
+            onPaste={emailInput.onPaste}
           />
         )}
       </Field>
       <Field
         label="Mật khẩu"
-        error={errors.password}
-        hint={kind === 'signup' ? `Ít nhất ${LIMITS.passwordMinChars} ký tự` : undefined}
+        error={passwordError}
+        hint={!isLogin ? `Ít nhất ${LIMITS.passwordMinChars} ký tự, dùng chữ không dấu` : undefined}
       >
         {({ id, describedBy }) => (
           <PasswordInput
             id={id}
-            autoComplete={kind === 'login' ? 'current-password' : 'new-password'}
+            autoComplete={isLogin ? 'off' : 'new-password'}
             value={password}
-            readOnly={pending}
-            aria-invalid={errors.password ? true : undefined}
+            readOnly={pending || (isLogin && !passwordFocused)}
+            aria-invalid={passwordError ? true : undefined}
             aria-describedby={describedBy}
-            onChange={(e) => setPassword(e.target.value)}
+            onFocus={() => setPasswordFocused(true)}
+            onChange={passwordInput.onChange}
+            onPaste={passwordInput.onPaste}
           />
         )}
       </Field>
@@ -174,16 +249,17 @@ function AuthForm({ kind, next }: { kind: Kind; next: string }) {
         </div>
       )}
       {kind === 'signup' && (
-        <Field label="Nhập lại mật khẩu" error={errors.confirm}>
+        <Field label="Nhập lại mật khẩu" error={confirmError}>
           {({ id, describedBy }) => (
             <PasswordInput
               id={id}
               autoComplete="new-password"
               value={confirm}
               readOnly={pending}
-              aria-invalid={errors.confirm ? true : undefined}
+              aria-invalid={confirmError ? true : undefined}
               aria-describedby={describedBy}
-              onChange={(e) => setConfirm(e.target.value)}
+              onChange={confirmInput.onChange}
+              onPaste={confirmInput.onPaste}
             />
           )}
         </Field>

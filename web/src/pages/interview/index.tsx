@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Navigate, useParams } from 'react-router'
 import { request } from '@/api/client'
@@ -21,6 +21,7 @@ import { useAwaitReply } from './use-await-reply'
 import { useConnection } from './use-connection'
 import { useConversation } from './use-conversation'
 import { useFollowLatest } from './use-follow-latest'
+import { useInterviewerSpeech } from './use-interviewer-speech'
 import { useTurns } from './use-turns'
 import { useVoice } from './use-voice'
 
@@ -111,40 +112,33 @@ function InterviewScreen({ id }: { id: string }) {
     `${conversation.rows.length}:${lastRow?.type === 'ai' ? lastRow.text.length : 0}`,
   )
   const changeMode = useChangeMode()
-  const [mode, setMode] = useState<Mode>(() => (session.data?.mode as Mode) || 'text')
-
-  useEffect(() => {
-    if (session.data?.mode && session.data.mode !== mode) {
-      setMode(session.data.mode as Mode)
-    }
-  }, [session.data?.mode, mode])
+  const mode = session.data?.mode ?? 'text'
 
   const handleModeChange = (newMode: Mode) => {
-    setMode(newMode)
     changeMode.mutate({ id, mode: newMode })
   }
 
+  const ended = conversation.ended
+  const [speechVoice, setSpeechVoice] = useState('')
+  const interviewerLine =
+    mode === 'voice_voice' &&
+    isActive &&
+    !ended &&
+    lastRow?.type === 'ai' &&
+    !lastRow.streaming &&
+    lastRow.text.trim()
+      ? lastRow
+      : undefined
+  const speech = useInterviewerSpeech(id, interviewerLine?.key, speechVoice)
   const voice = useVoice({
-    mode,
+    stopSpeaking: speech.stopSpeaking,
     onTranscript: (spokenText) => {
       draft.setText((prev) => (prev ? `${prev.trim()} ${spokenText}` : spokenText))
     },
   })
 
-  // Trigger TTS when AI finishes asking a question/event in voice_voice mode:
-  const lastSpokenKey = useRef<string | null>(null)
-  useEffect(() => {
-    if (mode !== 'voice_voice') return
-    const currentAiRow = conversation.rows.findLast((r) => r.type === 'ai')
-    if (currentAiRow && !currentAiRow.streaming && currentAiRow.key !== lastSpokenKey.current) {
-      lastSpokenKey.current = currentAiRow.key
-      voice.speak(currentAiRow.text)
-    }
-  }, [conversation.rows, mode, voice])
-
   const [confirmStop, setConfirmStop] = useState(false)
   const stop = useStopSession()
-  const ended = conversation.ended
 
   // Over: nothing left to send, the draft goes (it is the candidate's text, PII), and
   // "session restored" no longer matters.
@@ -230,6 +224,8 @@ function InterviewScreen({ id }: { id: string }) {
         mode={mode}
         onModeChange={handleModeChange}
         availableModes={AVAILABLE_MODES}
+        speechVoice={speechVoice}
+        onSpeechVoiceChange={setSpeechVoice}
         ended={!!ended}
         onStop={() => {
           stop.reset()
@@ -307,7 +303,7 @@ function InterviewScreen({ id }: { id: string }) {
                 onSend={turns.sendAnswer}
                 onQuickEvent={(type) => void turns.sendEvent(type)}
                 mode={mode}
-                voice={voice}
+                voice={{ ...voice, ...speech }}
               />
             </>
           )}

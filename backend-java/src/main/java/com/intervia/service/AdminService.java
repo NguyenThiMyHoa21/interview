@@ -7,8 +7,10 @@ import com.intervia.model.UserDocument;
 import com.intervia.repository.SessionRepository;
 import com.intervia.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.bson.Document;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.HttpStatus;
@@ -110,6 +112,7 @@ public class AdminService {
                 .collect(Collectors.toMap(UserDocument::getId, UserDocument::getEmail, (a, b) -> a));
 
         List<SessionDocument> sessions = sessionRepository.findAll(Sort.by(Sort.Direction.DESC, "created_at"));
+        Map<String, Integer> answeredBySession = countAnsweredQuestions(sessions);
         return sessions.stream().map(s -> new AdminSessionRow(
                 s.getId(),
                 emailById.getOrDefault(s.getUserId(), s.getUserId()),
@@ -117,8 +120,30 @@ public class AdminService {
                 s.getLevel() != null ? s.getLevel() : "junior",
                 s.getStatus() != null ? s.getStatus() : "draft",
                 s.getAskedCount() != null ? s.getAskedCount() : 0,
+                answeredBySession.getOrDefault(s.getId(), 0),
                 s.getPlannedCount() != null ? s.getPlannedCount() : 0,
                 s.getCreatedAt() != null ? s.getCreatedAt().toString() : Instant.now().toString()
         )).collect(Collectors.toList());
+    }
+
+    private Map<String, Integer> countAnsweredQuestions(List<SessionDocument> sessions) {
+        if (sessions.isEmpty()) return Map.of();
+
+        List<String> sessionIds = sessions.stream().map(SessionDocument::getId).toList();
+        Criteria hasAnswer = new Criteria().orOperator(
+                Criteria.where("text_edited").regex("\\S"),
+                Criteria.where("text_edited").is(null).and("text_original").regex("\\S"));
+        Criteria bySession = Criteria.where("session_id").in(sessionIds)
+                .and("question_id").regex("\\S")
+                .andOperator(hasAnswer);
+        Aggregation progress = Aggregation.newAggregation(
+                Aggregation.match(bySession),
+                Aggregation.group("session_id").addToSet("question_id").as("answered_questions"),
+                Aggregation.project().and("answered_questions").size().as("answered"));
+
+        return mongoTemplate.aggregate(progress, "answers", Document.class).getMappedResults().stream()
+                .collect(Collectors.toMap(
+                        row -> row.getString("_id"),
+                        row -> row.getInteger("answered", 0)));
     }
 }

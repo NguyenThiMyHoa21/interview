@@ -8,6 +8,7 @@ import {
   useMe,
   useUpdateUserRole,
 } from '@/api/hooks'
+import type { AdminSessionRow } from '@/api/types'
 import { Card } from '@/components/Card'
 import { Page, PageTitle } from '@/components/Page'
 import { ErrorState, PageSkeleton } from '@/components/PageStates'
@@ -19,9 +20,21 @@ import { notifyError, notifySaved } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 
 const STATUS_LABEL: Record<string, { label: string; tone: string }> = {
-  completed: { label: 'Hoàn thành', tone: 'bg-emerald-100 text-emerald-800' },
   in_progress: { label: 'Đang phỏng vấn', tone: 'bg-sky-100 text-sky-800' },
   draft: { label: 'Bản nháp', tone: 'bg-slate-100 text-slate-700' },
+}
+
+function sessionStatus({ status, answered, planned }: AdminSessionRow) {
+  if (status === 'completed') {
+    if (planned <= 0 || answered == null) {
+      return { label: 'Đã kết thúc', tone: 'bg-slate-100 text-slate-700' }
+    }
+    if (answered < planned) {
+      return { label: 'Kết thúc, chưa đủ câu', tone: 'bg-amber-100 text-amber-800' }
+    }
+    return { label: 'Hoàn thành', tone: 'bg-emerald-100 text-emerald-800' }
+  }
+  return STATUS_LABEL[status] ?? { label: status, tone: 'bg-slate-100 text-slate-700' }
 }
 
 export function AdminPage() {
@@ -90,7 +103,7 @@ export function AdminPage() {
           <StatCard
             label="Tổng phiên phỏng vấn"
             value={overview.data.total_sessions}
-            sub={`${overview.data.completed_sessions} đã hoàn thành`}
+            sub={`${overview.data.completed_sessions} đã kết thúc`}
           />
           <StatCard label="Tổng hồ sơ CV" value={overview.data.total_cvs} sub="Trong thư viện" />
           <StatCard label="Tổng tin tuyển dụng JD" value={overview.data.total_jds} sub="Trong thư viện" />
@@ -221,16 +234,13 @@ export function AdminPage() {
                     <th className="px-4 py-3">Vị trí</th>
                     <th className="px-4 py-3">Cấp độ</th>
                     <th className="px-4 py-3">Trạng thái</th>
-                    <th className="px-4 py-3">Tiến độ</th>
+                    <th className="px-4 py-3">Đã trả lời</th>
                     <th className="px-4 py-3">Ngày tạo</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {sessions.data.map((s) => {
-                    const st = STATUS_LABEL[s.status] ?? {
-                      label: s.status,
-                      tone: 'bg-slate-100 text-slate-700',
-                    }
+                    const st = sessionStatus(s)
                     return (
                       <tr key={s.id} className="hover:bg-surface-muted/30">
                         <td className="px-4 py-3 font-medium text-ink">{s.user_email}</td>
@@ -247,7 +257,7 @@ export function AdminPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-ink2">
-                          {s.asked}/{s.planned || '—'} câu
+                          {s.answered ?? '—'}/{s.planned || '—'} câu
                         </td>
                         <td className="px-4 py-3 text-ink2">{fullDate(s.created_at)}</td>
                       </tr>

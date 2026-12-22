@@ -2,7 +2,6 @@ import { ArrowLeft, ArrowRight, ExternalLink } from 'lucide-react'
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  useBlueprint,
   useCreateBlueprint,
   useCv,
   useCvVersion,
@@ -36,7 +35,6 @@ export function MatchDone({ session }: { session: SessionSummary }) {
   const cvEditor = useRef<VersionedEditorHandle>(null)
   const jdEditor = useRef<VersionedEditorHandle>(null)
   const switchVersions = useUpdateSessionVersions()
-  const blueprint = useBlueprint(session.id)
   const createBlueprint = useCreateBlueprint()
   const [busy, setBusy] = useState(false)
   // Newest versions in the library, to tell when the session is behind.
@@ -52,17 +50,13 @@ export function MatchDone({ session }: { session: SessionSummary }) {
     try {
       // Unsaved edits first; a failed save shows its error in its editor and stops here.
       const [cv, jd] = await Promise.all([cvEditor.current?.save(), jdEditor.current?.save()])
-      if (cv === null || jd === null) return
       const changes: Versions = {}
-      if (cv !== undefined && cv !== session.cv.version) changes.cv_version = cv
-      if (jd !== undefined && jd !== session.jd.version) changes.jd_version = jd
-      const changed = Object.keys(changes).length > 0
-      if (changed) await switchVersions.mutateAsync({ id: session.id, ...changes })
-      // Keep a plan that is ready (or being made) for these exact versions.
-      const bp = blueprint.data
-      const keep =
-        !changed && bp && (bp.status === 'running' || (bp.status === 'done' && !bp.stale))
-      if (!keep) await createBlueprint.mutateAsync(session.id)
+      if (cv != null && cv !== session.cv.version) changes.cv_version = cv
+      if (jd != null && jd !== session.jd.version) changes.jd_version = jd
+      if (Object.keys(changes).length > 0)
+        await switchVersions.mutateAsync({ id: session.id, ...changes })
+      if (cv === null || jd === null) return
+      await createBlueprint.mutateAsync(session.id)
       await navigate(planPath)
     } catch {
       // Shown below the footer buttons.
@@ -127,7 +121,7 @@ export function MatchDone({ session }: { session: SessionSummary }) {
               <ArrowLeft /> Quay lại
             </Link>
           </Button>
-          <Button loading={busy} onClick={() => void next()}>
+          <Button loading={busy || switchVersions.isPending} onClick={() => void next()}>
             {locked ? 'Xem kế hoạch' : 'Lưu và tạo kế hoạch'} <ArrowRight />
           </Button>
         </div>

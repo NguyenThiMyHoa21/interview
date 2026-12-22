@@ -19,7 +19,7 @@ const READINESS_META: Record<ReadinessLevel, { label: string; tone: string }> = 
     tone: 'border-emerald-300 bg-emerald-50 text-emerald-800',
   },
   almost_ready: {
-    label: 'Gần đạt — nên ôn thêm trọng tâm',
+    label: 'Nên ôn thêm một vài chủ đề',
     tone: 'border-sky-300 bg-sky-50 text-sky-800',
   },
   needs_practice: {
@@ -324,7 +324,7 @@ function ReportBody({
 
       {/* Question-by-question evaluations */}
       <section className="rounded-xl border border-line bg-surface p-6">
-        <SectionLabel as="h2">Chấm điểm từng câu hỏi</SectionLabel>
+        <SectionLabel as="h2">Nhận xét theo câu hỏi</SectionLabel>
         <div className="mt-3 grid gap-4">
           {report.questions.map((q) => (
             <QuestionEvaluationCard key={q.question_id} item={q} />

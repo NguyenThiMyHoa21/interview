@@ -12,6 +12,8 @@ import { SectionLabel } from '@/components/SectionLabel'
 import { Button } from '@/components/ui/button'
 import { PasswordInput } from '@/components/PasswordInput'
 import { Input } from '@/components/ui/input'
+import { PASSWORD_CHARACTERS_ERROR, newPasswordError } from '@/features/auth/credentials'
+import { useCredentialInput } from '@/features/auth/use-credential-input'
 import { Field } from '@/features/library/fields'
 import { errorMessage } from '@/lib/errors'
 import { bytesLabel } from '@/lib/format'
@@ -95,6 +97,13 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
   const [errors, setErrors] = useState<Partial<Record<PasswordField, string>>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
+  const update = (name: PasswordField) => (value: string) =>
+    setValues((previous) => ({ ...previous, [name]: value }))
+  const currentInput = useCredentialInput(values.current, update('current'), true)
+  const nextInput = useCredentialInput(values.next, update('next'))
+  const confirmInput = useCredentialInput(values.confirm, update('confirm'))
+  const inputs = { current: currentInput, next: nextInput, confirm: confirmInput }
+  const fieldError = (name: PasswordField) => inputs[name].blocked ? PASSWORD_CHARACTERS_ERROR : errors[name]
 
   const showErrors = (found: Partial<Record<PasswordField, string>>) => {
     setErrors(found)
@@ -105,17 +114,12 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (change.isPending) return
+    if (change.isPending || currentInput.blocked || nextInput.blocked || confirmInput.blocked) return
     setFormError(null)
     const { current, next, confirm } = values
     const found = {
       current: current ? undefined : 'Nhập mật khẩu hiện tại.',
-      next:
-        next.length < LIMITS.passwordMinChars
-          ? `Mật khẩu cần ít nhất ${LIMITS.passwordMinChars} ký tự.`
-          : next === current
-            ? 'Mật khẩu mới cần khác mật khẩu hiện tại.'
-            : undefined,
+      next: newPasswordError(next) ?? (next === current ? 'Mật khẩu mới cần khác mật khẩu hiện tại.' : undefined),
       confirm: confirm === next ? undefined : 'Mật khẩu nhập lại không khớp.',
     }
     if (Object.values(found).some(Boolean)) return showErrors(found)
@@ -148,25 +152,26 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
         autoComplete={autoComplete}
         value={values[name]}
         readOnly={change.isPending}
-        aria-invalid={errors[name] ? true : undefined}
+        aria-invalid={fieldError(name) ? true : undefined}
         aria-describedby={describedBy}
-        onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
+        onChange={inputs[name].onChange}
+        onPaste={inputs[name].onPaste}
       />
     )
 
   return (
     <form ref={formRef} onSubmit={submit} noValidate className="grid max-w-sm gap-4">
-      <Field label="Mật khẩu hiện tại" error={errors.current}>
+      <Field label="Mật khẩu hiện tại" error={fieldError('current')}>
         {input('current', 'current-password')}
       </Field>
       <Field
         label="Mật khẩu mới"
-        error={errors.next}
-        hint={`Ít nhất ${LIMITS.passwordMinChars} ký tự`}
+        error={fieldError('next')}
+        hint={`Ít nhất ${LIMITS.passwordMinChars} ký tự, dùng chữ không dấu`}
       >
         {input('next', 'new-password')}
       </Field>
-      <Field label="Nhập lại mật khẩu mới" error={errors.confirm}>
+      <Field label="Nhập lại mật khẩu mới" error={fieldError('confirm')}>
         {input('confirm', 'new-password')}
       </Field>
       {formError && (

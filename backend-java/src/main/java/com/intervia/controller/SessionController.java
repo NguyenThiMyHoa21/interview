@@ -1,15 +1,19 @@
 package com.intervia.controller;
 
+import com.intervia.config.ApiException;
 import com.intervia.dto.ReportDto.SessionReportView;
 import com.intervia.dto.ReportDto.SessionStats;
 import com.intervia.dto.SessionDto.*;
 import com.intervia.service.AuthService;
 import com.intervia.service.ReportService;
 import com.intervia.service.SessionService;
+import com.intervia.service.VieNeuService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -23,6 +27,7 @@ public class SessionController {
     private final SessionService sessionService;
     private final ReportService reportService;
     private final AuthService authService;
+    private final VieNeuService vieNeuService;
 
     @GetMapping("/sessions")
     public List<SessionSummary> listSessions(HttpServletRequest request) {
@@ -81,6 +86,23 @@ public class SessionController {
     @GetMapping("/sessions/{sessionId}/transcript")
     public TranscriptResponse getTranscript(HttpServletRequest request, @PathVariable String sessionId) {
         return sessionService.getTranscript(authService.resolveCurrentUserId(request), sessionId);
+    }
+
+    @PostMapping("/sessions/{sessionId}/speech/{itemId}")
+    public ResponseEntity<byte[]> speak(
+            HttpServletRequest request,
+            @PathVariable String sessionId,
+            @PathVariable String itemId,
+            @RequestParam(required = false) String voice
+    ) {
+        String userId = authService.resolveCurrentUserId(request);
+        String text = sessionService.findInterviewerSpeech(userId, sessionId, itemId)
+                .orElseThrow(() -> new ApiException(
+                        "speech_unavailable", HttpStatus.NOT_FOUND, "Không tìm thấy câu để VieNeu đọc."));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.parseMediaType("audio/mpeg"))
+                .body(vieNeuService.synthesize(text, voice));
     }
 
     @PostMapping(value = "/sessions/{sessionId}/turns", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

@@ -47,6 +47,7 @@ public class AdminDto {
         private String level;
         private String status;
         private int asked;
+        private int answered;
         private int planned;
         private String created_at;
     }

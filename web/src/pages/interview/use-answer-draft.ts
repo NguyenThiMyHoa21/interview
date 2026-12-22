@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { readDraft, writeDraft } from '@/lib/answer-draft'
 
 /** What is typed in the bottom bar. Lives on the page (not the composer) so it outlives it. */
 export interface AnswerDraft {
   text: string
-  setText: (text: string) => void
+  setText: Dispatch<SetStateAction<string>>
   code: boolean
   setCode: (code: boolean | ((c: boolean) => boolean)) => void
   clear: () => void

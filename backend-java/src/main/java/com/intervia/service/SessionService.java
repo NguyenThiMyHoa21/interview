@@ -10,11 +10,19 @@ import com.intervia.model.*;
 import com.intervia.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.text.Normalizer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -24,6 +32,9 @@ import java.util.concurrent.CompletableFuture;
 @Service
 @RequiredArgsConstructor
 public class SessionService {
+
+    private static final Set<String> SPOKEN_EVENTS = Set.of("REPEAT", "CLARIFY", "HINT");
+    private static final Duration BLUEPRINT_TIMEOUT = Duration.ofMinutes(4);
 
     private final SessionRepository sessionRepository;
     private final BlueprintRepository blueprintRepository;
@@ -37,6 +48,8 @@ public class SessionService {
     private final RoleService roleService;
     private final GeminiService geminiService;
     private final ObjectMapper objectMapper;
+    private final MongoTemplate mongoTemplate;
+    private final TaskExecutor taskExecutor;
 
     public List<SessionSummary> listSessions(String userId) {
         List<SessionDocument> sessions = sessionRepository.findAllByUserIdOrderByCreatedAtDesc(userId);
@@ -123,13 +136,20 @@ public class SessionService {
         if (!"draft".equals(session.getStatus())) {
             throw new ApiException("session_locked", HttpStatus.CONFLICT, "Phiên đã bắt đầu, không thay đổi được phiên bản CV/JD.");
         }
-        if (cvVersion != null) session.setCvVersion(cvVersion);
-        if (jdVersion != null) session.setJdVersion(jdVersion);
-        sessionRepository.save(session);
-        return toSummary(session, userId);
+        if (cvVersion == null && jdVersion == null) return toSummary(session, userId);
+
+        Update versions = new Update();
+        if (cvVersion != null) versions.set("cv_version", cvVersion);
+        if (jdVersion != null) versions.set("jd_version", jdVersion);
+        SessionDocument updated = mongoTemplate.findAndModify(
+                draftSession(session), versions, FindAndModifyOptions.options().returnNew(true), SessionDocument.class);
+        if (updated == null) {
+            throw new ApiException("session_changed", HttpStatus.CONFLICT, "Phiên đã thay đổi. Hãy tải lại để cập nhật.");
+        }
+        return toSummary(updated, userId);
     }
 
-    public boolean deleteSession(String userId, String sessionId) {
+    public synchronized boolean deleteSession(String userId, String sessionId) {
         SessionDocument session = requireSession(userId, sessionId);
         sessionRepository.delete(session);
         blueprintRepository.deleteBySessionId(sessionId);
@@ -140,9 +160,73 @@ public class SessionService {
         return true;
     }
 
-    public BlueprintView triggerBlueprint(String userId, String sessionId) {
+    // Serialize the short claim step. Gemini runs on the task executor after the claim is saved.
+    public synchronized BlueprintView triggerBlueprint(String userId, String sessionId) {
         SessionDocument session = requireSession(userId, sessionId);
+        if (!"draft".equals(session.getStatus())) {
+            throw new ApiException("session_locked", HttpStatus.CONFLICT, "Phiên đã bắt đầu, không thể tạo lại kế hoạch.");
+        }
+        BlueprintDocument bp = blueprintRepository.findBySessionIdAndUserId(sessionId, userId)
+                .orElseGet(() -> BlueprintDocument.builder()
+                        .id(sessionId)
+                        .sessionId(sessionId)
+                        .userId(userId)
+                        .createdAt(Instant.now())
+                        .schemaVersion(1)
+                        .build());
+        BlueprintView current = blueprintView(session, bp);
+        if (!current.isStale()
+                && ("running".equals(current.getStatus())
+                    || ("done".equals(current.getStatus()) && current.getTotalQuestions() > 0))) {
+            return current;
+        }
 
+        bp.setAttemptId(UUID.randomUUID().toString());
+        bp.setStatus("running");
+        bp.setCvVersion(session.getCvVersion());
+        bp.setJdVersion(session.getJdVersion());
+        bp.setTotalQuestions(0);
+        bp.setCompetencies(List.of());
+        bp.setError(null);
+        bp.setUpdatedAt(Instant.now());
+        blueprintRepository.save(bp);
+        try {
+            taskExecutor.execute(() -> generateBlueprint(session, bp));
+        } catch (TaskRejectedException e) {
+            Map<String, String> error = blueprintError("Hệ thống đang bận. Bạn có thể thử lại sau ít phút.");
+            failBlueprint(bp, error);
+            return new BlueprintView("failed", false, 0, List.of(), error);
+        }
+        return blueprintView(session, bp);
+    }
+
+    private void generateBlueprint(SessionDocument session, BlueprintDocument bp) {
+        try {
+            List<BlueprintCompetency> competencies = collectBlueprintCompetencies(session);
+            int totalQuestions = competencies.stream().mapToInt(BlueprintCompetency::getQuestionsMax).sum();
+            if (totalQuestions <= 0) {
+                failBlueprint(bp, blueprintError("Kế hoạch chưa có câu hỏi. Bạn có thể thử tạo lại."));
+                return;
+            }
+
+            Update result = new Update()
+                    .set("status", "done")
+                    .set("total_questions", totalQuestions)
+                    .set("competencies", competencies)
+                    .set("updated_at", Instant.now());
+            if (mongoTemplate.updateFirst(runningBlueprint(bp), result, BlueprintDocument.class)
+                    .getModifiedCount() > 0) {
+                mongoTemplate.updateFirst(draftSession(session), new Update()
+                        .set("has_blueprint", true).set("planned_count", totalQuestions), SessionDocument.class);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Blueprint generation failed for session {} ({})", session.getId(), e.getClass().getSimpleName());
+            failBlueprint(bp, blueprintError("Chưa tạo được kế hoạch. Bạn có thể thử lại."));
+        }
+    }
+
+    private List<BlueprintCompetency> collectBlueprintCompetencies(SessionDocument session) {
+        String userId = session.getUserId();
         String cvText = "CV Ứng viên";
         if (session.getCvId() != null && session.getCvVersion() != null) {
             try {
@@ -159,50 +243,58 @@ public class SessionService {
             } catch (Exception ignored) {}
         }
 
-        List<BlueprintCompetency> competencies = geminiService.generateBlueprint(
+        return geminiService.generateBlueprint(
                 cvText, jdText,
                 session.getRole() != null ? session.getRole().getName() : "Software Engineer",
                 session.getLevel() != null ? session.getLevel() : "junior"
         );
 
-        int totalQuestions = competencies.stream().mapToInt(BlueprintCompetency::getQuestionsMax).sum();
+    }
 
-        BlueprintDocument bp = blueprintRepository.findBySessionIdAndUserId(sessionId, userId)
-                .orElse(BlueprintDocument.builder()
-                        .id(UUID.randomUUID().toString())
-                        .sessionId(sessionId)
-                        .userId(userId)
-                        .createdAt(Instant.now())
-                        .schemaVersion(1)
-                        .build());
+    private Query draftSession(SessionDocument session) {
+        return Query.query(Criteria.where("_id").is(session.getId())
+                .and("user_id").is(session.getUserId()).and("status").is("draft")
+                .and("cv_version").is(session.getCvVersion()).and("jd_version").is(session.getJdVersion()));
+    }
 
-        bp.setStatus("done");
-        bp.setCvVersion(session.getCvVersion());
-        bp.setJdVersion(session.getJdVersion());
-        bp.setTotalQuestions(totalQuestions);
-        bp.setCompetencies(competencies);
-        bp.setUpdatedAt(Instant.now());
-        blueprintRepository.save(bp);
+    private Query runningBlueprint(BlueprintDocument bp) {
+        return Query.query(Criteria.where("_id").is(bp.getId())
+                .and("attempt_id").is(bp.getAttemptId()).and("status").is("running"));
+    }
 
-        session.setHasBlueprint(true);
-        session.setPlannedCount(totalQuestions);
-        sessionRepository.save(session);
+    private void failBlueprint(BlueprintDocument bp, Map<String, String> error) {
+        mongoTemplate.updateFirst(runningBlueprint(bp), new Update()
+                .set("status", "failed").set("error", error).set("updated_at", Instant.now()), BlueprintDocument.class);
+    }
 
-        return new BlueprintView("done", false, totalQuestions, competencies, null);
+    private Map<String, String> blueprintError(String message) {
+        return Map.of("code", "blueprint_failed", "message", message);
     }
 
     public BlueprintView getBlueprint(String userId, String sessionId) {
-        requireSession(userId, sessionId);
-        Optional<BlueprintDocument> bpOpt = blueprintRepository.findBySessionIdAndUserId(sessionId, userId);
-        if (bpOpt.isEmpty()) {
-            return new BlueprintView("pending", false, 0, new ArrayList<>(), null);
+        return getBlueprint(requireSession(userId, sessionId));
+    }
+
+    private BlueprintView getBlueprint(SessionDocument session) {
+        return blueprintRepository.findBySessionIdAndUserId(session.getId(), session.getUserId())
+                .map(bp -> blueprintView(session, bp))
+                .orElseGet(() -> new BlueprintView("pending", false, 0, List.of(), null));
+    }
+
+    private BlueprintView blueprintView(SessionDocument session, BlueprintDocument bp) {
+        boolean stale = !Objects.equals(bp.getCvVersion(), session.getCvVersion())
+                || !Objects.equals(bp.getJdVersion(), session.getJdVersion());
+        String status = bp.getStatus() == null ? "done" : bp.getStatus();
+        if ("running".equals(status) && (bp.getUpdatedAt() == null
+                || bp.getUpdatedAt().plus(BLUEPRINT_TIMEOUT).isBefore(Instant.now()))) {
+            return new BlueprintView("failed", stale, 0, List.of(),
+                    blueprintError("Đã hết thời gian chờ tạo kế hoạch. Bạn có thể thử lại."));
         }
-        BlueprintDocument bp = bpOpt.get();
         return new BlueprintView(
-                bp.getStatus() != null ? bp.getStatus() : "done",
-                false,
+                status,
+                stale,
                 bp.getTotalQuestions() != null ? bp.getTotalQuestions() : 0,
-                bp.getCompetencies() != null ? bp.getCompetencies() : new ArrayList<>(),
+                bp.getCompetencies() != null ? bp.getCompetencies() : List.of(),
                 bp.getError()
         );
     }
@@ -214,32 +306,54 @@ public class SessionService {
         }
         BlueprintDocument bp = blueprintRepository.findBySessionIdAndUserId(sessionId, userId)
                 .orElseThrow(() -> new ApiException("not_found", HttpStatus.NOT_FOUND, "Chưa tạo blueprint cho phiên này."));
+        BlueprintView current = blueprintView(session, bp);
+        if (current.isStale() || !"done".equals(current.getStatus())) {
+            throw new ApiException("blueprint_not_ready", HttpStatus.CONFLICT, "Kế hoạch chưa sẵn sàng để chỉnh sửa.");
+        }
 
         List<BlueprintCompetency> list = new ArrayList<>();
         for (Map<String, Object> map : compMaps) {
             BlueprintCompetency c = objectMapper.convertValue(map, BlueprintCompetency.class);
             list.add(c);
         }
-        bp.setCompetencies(list);
         int total = list.stream().mapToInt(BlueprintCompetency::getQuestionsMax).sum();
-        bp.setTotalQuestions(total);
-        bp.setUpdatedAt(Instant.now());
-        blueprintRepository.save(bp);
-
-        session.setPlannedCount(total);
-        sessionRepository.save(session);
+        Query samePlan = Query.query(Criteria.where("_id").is(bp.getId())
+                .and("attempt_id").is(bp.getAttemptId()).and("status").is(bp.getStatus()));
+        if (mongoTemplate.updateFirst(samePlan, new Update().set("competencies", list)
+                .set("total_questions", total).set("updated_at", Instant.now()), BlueprintDocument.class).getMatchedCount() == 0) {
+            throw new ApiException("blueprint_not_ready", HttpStatus.CONFLICT, "Kế hoạch đã thay đổi. Hãy tải lại để cập nhật.");
+        }
+        mongoTemplate.updateFirst(draftSession(session), new Update().set("planned_count", total), SessionDocument.class);
 
         return new BlueprintView("done", false, total, list, null);
     }
 
     public SseEmitter startInterview(String userId, String sessionId, String mode) {
         SessionDocument session = requireSession(userId, sessionId);
+        boolean draft = "draft".equals(session.getStatus());
+        if (draft) {
+            BlueprintView plan = getBlueprint(session);
+            if (plan.isStale() || !"done".equals(plan.getStatus()) || plan.getTotalQuestions() <= 0) {
+                throw new ApiException("blueprint_not_ready", HttpStatus.CONFLICT, "Đợi kế hoạch sẵn sàng rồi bắt đầu phỏng vấn.");
+            }
+            session.setPlannedCount(plan.getTotalQuestions());
+        }
         session.setStatus("in_progress");
         session.setMode(mode != null && !mode.isBlank() ? mode : "text");
         if (session.getStartedAt() == null) {
             session.setStartedAt(Instant.now());
         }
-        sessionRepository.save(session);
+        if (draft) {
+            Update start = new Update().set("status", session.getStatus()).set("mode", session.getMode())
+                    .set("started_at", session.getStartedAt()).set("planned_count", session.getPlannedCount())
+                    .set("has_blueprint", true);
+            if (mongoTemplate.updateFirst(draftSession(session), start, SessionDocument.class).getMatchedCount() == 0) {
+                throw new ApiException("session_changed", HttpStatus.CONFLICT, "Phiên đã thay đổi. Hãy tải lại để cập nhật.");
+            }
+            session.setHasBlueprint(true);
+        } else {
+            sessionRepository.save(session);
+        }
 
         SseEmitter emitter = new SseEmitter(180000L);
         CompletableFuture.runAsync(() -> {
@@ -531,30 +645,31 @@ public class SessionService {
         return emitter;
     }
 
-    private String detectQuickIntent(String text) {
+    static String detectQuickIntent(String text) {
         if (text == null) return null;
         String norm = text.trim().toLowerCase(Locale.ROOT);
         if (norm.isEmpty() || norm.length() > 60) return null;
 
-        if (norm.equals("skip") || norm.equals("pass")
-                || norm.contains("bỏ qua") || norm.contains("bo qua")
-                || norm.contains("qua câu khác") || norm.contains("qua cau khac")
-                || norm.contains("chuyển câu") || norm.contains("chuyen cau")
-                || norm.equals("câu tiếp theo") || norm.equals("cau tiep theo")) {
-            return "SKIP";
-        }
-        if (norm.equals("repeat") || norm.contains("nhắc lại") || norm.contains("nhac lai")
-                || norm.contains("đọc lại") || norm.contains("doc lai")) {
-            return "REPEAT";
-        }
-        if (norm.equals("clarify") || norm.contains("giải thích") || norm.contains("giai thich")
-                || norm.contains("không hiểu câu") || norm.contains("khong hieu cau")) {
-            return "CLARIFY";
-        }
-        if (norm.equals("hint") || norm.contains("gợi ý") || norm.contains("goi y")) {
-            return "HINT";
-        }
-        return null;
+        String command = Normalizer.normalize(norm, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").replace('đ', 'd')
+                .replaceAll("\\s+", " ").replaceFirst("[.!?]+$", "")
+                .replaceFirst("^(?:(?:ban|ai) )?(?:hay |vui long |lam on |co the )", "")
+                .replaceFirst("^(?:cho (?:em|minh|toi)(?: xin)?|(?:em|minh|toi) (?:xin|muon)) ", "")
+                .replaceFirst("(?: (?:giup (?:em|minh|toi)|duoc khong|voi|nhe|a))+$", "");
+
+        // A shortcut must describe the whole message. Technical answers can contain the same words.
+        return switch (command) {
+            case "skip", "pass", "bo qua", "bo qua cau nay", "bo qua cau hoi", "bo qua cau hoi nay",
+                 "qua cau khac", "chuyen cau", "chuyen sang cau khac", "cau tiep theo" -> "SKIP";
+            case "repeat", "nhac lai", "nhac lai cau hoi", "nhac lai cau hoi nay", "nhac lai cau nay",
+                 "doc lai", "doc lai cau hoi", "doc lai cau hoi nay", "doc lai cau nay" -> "REPEAT";
+            case "clarify", "giai thich", "giai thich them", "giai thich lai",
+                 "giai thich cau hoi", "giai thich cau hoi nay", "giai thich cau nay",
+                 "khong hieu cau", "khong hieu cau hoi", "khong hieu cau nay", "khong hieu cau hoi nay",
+                 "em khong hieu cau hoi", "minh khong hieu cau hoi", "toi khong hieu cau hoi" -> "CLARIFY";
+            case "hint", "goi y", "goi y them", "goi y mot chut", "goi y cau nay", "goi y cau hoi nay" -> "HINT";
+            default -> null;
+        };
     }
 
     private SessionEventDocument saveEvent(String userId, String sessionId, String qId, String type, Integer hintLevel, String text) {
@@ -570,6 +685,21 @@ public class SessionService {
                 .schemaVersion(1)
                 .build();
         return sessionEventRepository.save(ev);
+    }
+
+    public Optional<String> findInterviewerSpeech(String userId, String sessionId, String itemId) {
+        SessionDocument session = requireSession(userId, sessionId);
+        if (!"in_progress".equals(session.getStatus()) || !"voice_voice".equals(session.getMode())) {
+            return Optional.empty();
+        }
+
+        return questionRepository.findById(itemId)
+                .filter(question -> sessionId.equals(question.getSessionId()))
+                .map(QuestionDocument::getText)
+                .or(() -> sessionEventRepository.findById(itemId)
+                        .filter(event -> sessionId.equals(event.getSessionId()))
+                        .filter(event -> event.getType() != null && SPOKEN_EVENTS.contains(event.getType()))
+                        .map(SessionEventDocument::getText));
     }
 
     public TranscriptResponse getTranscript(String userId, String sessionId) {

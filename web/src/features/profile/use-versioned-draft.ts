@@ -44,6 +44,6 @@ export function useVersionedDraft<V extends { version: number }, D>(
 
 /** Lets a page save an editor from its own button (page 3: "Lưu và tạo kế hoạch"). */
 export interface VersionedEditorHandle {
-  /** Save pending edits, if any. Resolves to the version now shown, or null if saving failed. */
+  /** Save pending edits for the caller to apply together. Returns the version, or null on error. */
   save: () => Promise<number | null>
 }

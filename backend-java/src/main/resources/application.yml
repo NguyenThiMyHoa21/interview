@@ -18,6 +18,9 @@ intervia:
   gemini:
     api-key: ${GEMINI_API_KEY:}
     model: ${GEMINI_MODEL:gemini-2.5-flash}
+  vieneu:
+    api-key: ${VIENEU_API_KEY:}
+    voice: ${VIENEU_VOICE:duyen-ha-my}
   auth:
     enabled: ${AUTH_ENABLED:true}
 

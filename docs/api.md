@@ -135,7 +135,7 @@ interface Coverage { competency: CompetencyRef; question_count: number; planned:
 | Method | Path | Body | Trả về |
 |---|---|---|---|
 | GET | `/api/auth/me` | | `{auth_enabled: boolean, user: {id, email} \| null}`, luôn 200. Chưa bật đăng nhập: `auth_enabled: false`, `user` là người dùng mặc định |
-| POST | `/api/auth/signup` | `{email, password}` | `{user}` (201) + đặt cookie (đăng ký xong là đã đăng nhập). Mật khẩu < 10 ký tự → 422 `validation_error` (`fields.password`); email đã có → 409 `email_taken` |
+| POST | `/api/auth/signup` | `{email, password}` | `{user}` (201). Gọi `/api/auth/login` sau khi đăng ký để mở phiên. Email và mật khẩu mới dùng ký tự ASCII in được. Mật khẩu dưới 6 ký tự trả 422 `validation_error`. Email đã có trả 409 `validation_error`. |
 | POST | `/api/auth/login` | `{email, password}` | `{user}` + đặt cookie. Sai → 401 `invalid_credentials`; sai nhiều lần → 429 `too_many_attempts` |
 | POST | `/api/auth/logout` | | 204, xóa cookie |
 

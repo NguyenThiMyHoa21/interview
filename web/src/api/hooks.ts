@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { request } from './client'
 import { qk } from './keys'
 import { dropAllDrafts, dropDraft } from '@/lib/answer-draft'
@@ -52,21 +52,30 @@ export const useMe = () =>
     staleTime: Infinity,
   })
 
-/** Login and signup both start a fresh login: drop whatever was cached before it. */
-function useStartLogin(path: '/auth/login' | '/auth/signup') {
+async function setSignedInUser(qc: QueryClient, user: User | null) {
+  await qc.cancelQueries()
+  // Keep the auth query itself so active route guards observe the session change.
+  const authQuery = qc.getQueryCache().find({ queryKey: qk.me, exact: true })
+  qc.removeQueries({ predicate: (query) => query !== authQuery })
+  qc.setQueryData<AuthState>(qk.me, { auth_enabled: true, user })
+}
+
+export function useLogin() {
   const qc = useQueryClient()
   return useMutation({
+    gcTime: 0,
     mutationFn: (body: Credentials) =>
-      request<{ user: User }>(path, { method: 'POST', body: { ...body } }),
-    onSuccess: ({ user }) => {
-      qc.removeQueries()
-      qc.setQueryData<AuthState>(qk.me, { auth_enabled: true, user })
-    },
+      request<{ user: User }>('/auth/login', { method: 'POST', body: { ...body } }),
+    onSuccess: ({ user }) => setSignedInUser(qc, user),
   })
 }
 
-export const useLogin = () => useStartLogin('/auth/login')
-export const useSignup = () => useStartLogin('/auth/signup')
+export const useSignup = () =>
+  useMutation({
+    gcTime: 0,
+    mutationFn: (body: Credentials) =>
+      request<{ user: User }>('/auth/signup', { method: 'POST', body: { ...body } }),
+  })
 
 export const useForgotPassword = () =>
   useMutation({
@@ -96,8 +105,7 @@ function useEndLogin<T>(mutationFn: (arg: T) => Promise<void>) {
     mutationFn,
     onSuccess: () => {
       dropAllDrafts()
-      qc.removeQueries()
-      qc.setQueryData<AuthState>(qk.me, { auth_enabled: true, user: null })
+      return setSignedInUser(qc, null)
     },
   })
 }
@@ -426,7 +434,10 @@ export function useUpdateSessionVersions() {
   return useMutation({
     mutationFn: ({ id, ...body }: { id: string; cv_version?: number; jd_version?: number }) =>
       request<SessionSummary>(`/sessions/${id}`, { method: 'PATCH', body }),
-    onSuccess: (_d, { id }) => qc.invalidateQueries({ queryKey: qk.session(id) }),
+    onSuccess: async (session, { id }) => {
+      await qc.cancelQueries({ queryKey: qk.session(id), exact: true })
+      qc.setQueryData(qk.session(id), session)
+    },
   })
 }
 
@@ -456,7 +467,10 @@ export function useCreateBlueprint() {
   return useMutation({
     mutationFn: (id: string) =>
       request<BlueprintView>(`/sessions/${id}/blueprint`, { method: 'POST' }),
-    onSuccess: (data, id) => qc.setQueryData(qk.blueprint(id), data),
+    onSuccess: async (data, id) => {
+      await qc.cancelQueries({ queryKey: qk.blueprint(id), exact: true })
+      qc.setQueryData(qk.blueprint(id), data)
+    },
   })
 }
 

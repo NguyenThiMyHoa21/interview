@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Mode } from '@/api/types'
 
 // Web Speech API types
 interface SpeechRecognitionEvent extends Event {
@@ -32,25 +31,21 @@ declare global {
 }
 
 export function useVoice({
-  mode,
   onTranscript,
+  stopSpeaking,
 }: {
-  mode: Mode
   onTranscript: (text: string) => void
+  stopSpeaking: () => void
 }) {
   const [listening, setListening] = useState(false)
-  const [speaking, setSpeaking] = useState(false)
-  const [supported, setSupported] = useState(true)
+  const supported =
+    typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition)
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
   const onTranscriptRef = useRef(onTranscript)
-  onTranscriptRef.current = onTranscript
 
-  // Check support on mount
   useEffect(() => {
-    const hasSTT = typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition)
-    const hasTTS = typeof window !== 'undefined' && 'speechSynthesis' in window
-    setSupported(hasSTT || hasTTS)
-  }, [])
+    onTranscriptRef.current = onTranscript
+  }, [onTranscript])
 
   // Initialize Speech Recognition
   useEffect(() => {
@@ -66,8 +61,10 @@ export function useVoice({
     recognition.onresult = (event: SpeechRecognitionEvent) => {
       let finalTranscript = ''
       for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          finalTranscript += event.results[i][0].transcript + ' '
+        const result = event.results[i]
+        const transcript = result?.[0]?.transcript
+        if (result?.isFinal && transcript) {
+          finalTranscript += transcript + ' '
         }
       }
       if (finalTranscript.trim()) {
@@ -96,13 +93,14 @@ export function useVoice({
 
   const startListening = useCallback(() => {
     if (!recognitionRef.current) return
+    stopSpeaking()
     try {
       recognitionRef.current.start()
       setListening(true)
     } catch {
       setListening(true)
     }
-  }, [])
+  }, [stopSpeaking])
 
   const stopListening = useCallback(() => {
     if (!recognitionRef.current) return
@@ -120,66 +118,11 @@ export function useVoice({
     }
   }, [listening, startListening, stopListening])
 
-  // Text-To-Speech
-  const speak = useCallback(
-    (rawText: string) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
-      if (mode !== 'voice_voice') return
-
-      window.speechSynthesis.cancel()
-
-      // Clean markdown tags like **, ##, ```, etc.
-      const clean = rawText
-        .replace(/```[\s\S]*?```/g, '')
-        .replace(/`.*?`/g, '')
-        .replace(/[#*_~>]/g, '')
-        .replace(/https?:\/\/\S+/g, '')
-        .trim()
-
-      if (!clean) return
-
-      const utter = new SpeechSynthesisUtterance(clean)
-      utter.lang = 'vi-VN'
-      utter.rate = 1.0
-      utter.pitch = 1.0
-
-      const voices = window.speechSynthesis.getVoices()
-      const viVoice = voices.find((v) => v.lang.startsWith('vi') || v.lang.includes('VN'))
-      if (viVoice) utter.voice = viVoice
-
-      utter.onstart = () => setSpeaking(true)
-      utter.onend = () => setSpeaking(false)
-      utter.onerror = () => setSpeaking(false)
-
-      window.speechSynthesis.speak(utter)
-    },
-    [mode],
-  )
-
-  const stopSpeaking = useCallback(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel()
-      setSpeaking(false)
-    }
-  }, [])
-
-  // Cancel speaking if mode changes or unmounts
-  useEffect(() => {
-    return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel()
-      }
-    }
-  }, [])
-
   return {
     listening,
-    speaking,
     supported,
     startListening,
     stopListening,
     toggleListening,
-    speak,
-    stopSpeaking,
   }
 }

@@ -10,6 +10,7 @@ import type { AnswerDraft } from './use-answer-draft'
 export interface VoiceState {
   listening: boolean
   speaking: boolean
+  speechError: string | null
   supported: boolean
   toggleListening: () => void
   stopSpeaking: () => void
@@ -78,11 +79,19 @@ export function TextComposer({
 
   return (
     <div className="grid gap-2">
+      {mode === 'voice_voice' && voice?.speechError && (
+        <p
+          role="status"
+          className="rounded-md border border-line bg-subtle px-3 py-2 text-xs text-ink"
+        >
+          {voice.speechError}
+        </p>
+      )}
       {voice?.speaking && (
         <div className="flex items-center justify-between rounded-lg border border-accent/20 bg-accent-soft px-3 py-1.5 text-xs text-accent">
           <span className="flex items-center gap-2 font-medium">
             <Volume2 className="size-4 animate-bounce" />
-            AI đang đọc câu hỏi bằng giọng nói...
+            VieNeu đang đọc câu hỏi…
           </span>
           <Button
             type="button"
@@ -120,7 +129,11 @@ export function TextComposer({
               voice?.listening && 'animate-pulse bg-danger text-white hover:bg-danger/90',
             )}
           >
-            {voice?.listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5 text-accent" />}
+            {voice?.listening ? (
+              <MicOff className="size-3.5" />
+            ) : (
+              <Mic className="size-3.5 text-accent" />
+            )}
             {voice?.listening ? 'Đang nghe... (Bấm để dừng)' : 'Bật Micro để nói'}
           </Button>
         )}

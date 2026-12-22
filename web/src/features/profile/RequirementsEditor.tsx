@@ -60,17 +60,17 @@ export function RequirementsEditor({
     setAdding(false)
   }
 
-  const persist = async () => {
+  const persist = async (notifyParent: boolean) => {
     const v = await save.mutateAsync({ id: jdId, base_version: base.version, requirements: draft })
     saved(v)
     notifySaved('Đã lưu', `Yêu cầu JD đã lưu thành bản ${v.version}.`)
-    onSaved?.(v)
+    if (notifyParent) onSaved?.(v)
     return v.version
   }
   // A failed save shows its error in the SaveBar (save.isError).
-  const onSave = () => void persist().catch(() => {})
+  const onSave = () => void persist(true).catch(() => {})
   useImperativeHandle(ref, () => ({
-    save: () => (dirty ? persist().catch(() => null) : Promise.resolve(base.version)),
+    save: () => (dirty ? persist(false).catch(() => null) : Promise.resolve(base.version)),
   }))
 
   return (

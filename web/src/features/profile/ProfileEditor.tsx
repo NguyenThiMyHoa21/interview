@@ -46,17 +46,17 @@ export function ProfileEditor({
   const editClaim = (id: string, patch: Partial<Claim>) =>
     edit({ claims: draft.claims.map((c) => (c.id === id ? { ...c, ...patch } : c)) })
 
-  const persist = async () => {
+  const persist = async (notifyParent: boolean) => {
     const v = await save.mutateAsync({ id: cvId, base_version: base.version, profile: draft })
     saved(v)
     notifySaved('Đã lưu', `Hồ sơ đã lưu thành bản ${v.version}.`)
-    onSaved?.(v)
+    if (notifyParent) onSaved?.(v)
     return v.version
   }
   // A failed save shows its error in the SaveBar (save.isError).
-  const onSave = () => void persist().catch(() => {})
+  const onSave = () => void persist(true).catch(() => {})
   useImperativeHandle(ref, () => ({
-    save: () => (dirty ? persist().catch(() => null) : Promise.resolve(base.version)),
+    save: () => (dirty ? persist(false).catch(() => null) : Promise.resolve(base.version)),
   }))
 
   return (

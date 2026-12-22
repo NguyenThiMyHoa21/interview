@@ -82,7 +82,7 @@ function DashboardStats({ stats }: { stats: SessionStats }) {
       </SectionLabel>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatTile label="Tổng số phiên" value={String(stats.total_sessions)} />
-        <StatTile label="Đã hoàn thành" value={String(stats.completed_sessions)} />
+        <StatTile label="Đã kết thúc" value={String(stats.completed_sessions)} />
         <StatTile label="Câu đã trả lời" value={String(stats.total_questions_answered)} />
         <StatTile
           label="Điểm trung bình"

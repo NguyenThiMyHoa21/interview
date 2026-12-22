@@ -22,8 +22,8 @@ public class AuthController {
 
     @PostMapping("/auth/signup")
     @ResponseStatus(HttpStatus.CREATED)
-    public UserOut signup(@RequestBody Credentials creds, HttpServletResponse response) {
-        return authService.signup(creds, response);
+    public UserOut signup(@RequestBody Credentials creds) {
+        return authService.signup(creds);
     }
 
     @PostMapping("/auth/login")

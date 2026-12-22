@@ -7,6 +7,12 @@ import { Card } from '@/components/Card'
 import { PasswordInput } from '@/components/PasswordInput'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  EMAIL_CHARACTERS_ERROR,
+  PASSWORD_CHARACTERS_ERROR,
+  newPasswordError,
+} from '@/features/auth/credentials'
+import { useCredentialInput } from '@/features/auth/use-credential-input'
 import { Field } from '@/features/library/fields'
 import { errorMessage } from '@/lib/errors'
 import { notifySaved } from '@/lib/notify'
@@ -24,12 +30,15 @@ export function ForgotPasswordPage() {
   const [newPassword, setNewPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
+  const emailInput = useCredentialInput(email, setEmail, true)
+  const passwordInput = useCredentialInput(newPassword, setNewPassword)
+  const confirmInput = useCredentialInput(confirm, setConfirm)
 
   if (me.data && (!me.data.auth_enabled || me.data.user)) return <Navigate to="/" replace />
 
   const submitRequest = (e: FormEvent) => {
     e.preventDefault()
-    if (forgot.isPending) return
+    if (forgot.isPending || emailInput.blocked) return
     setFormError(null)
     const trimmed = email.trim()
     if (!trimmed || !/^\S+@\S+\.\S+$/.test(trimmed)) {
@@ -47,14 +56,15 @@ export function ForgotPasswordPage() {
 
   const submitReset = (e: FormEvent) => {
     e.preventDefault()
-    if (reset.isPending) return
+    if (reset.isPending || passwordInput.blocked || confirmInput.blocked) return
     setFormError(null)
     if (code.trim().length !== 6) {
       setFormError('Mã xác nhận gồm 6 chữ số.')
       return
     }
-    if (newPassword.length < LIMITS.passwordMinChars) {
-      setFormError(`Mật khẩu mới cần ít nhất ${LIMITS.passwordMinChars} ký tự.`)
+    const passwordError = newPasswordError(newPassword)
+    if (passwordError) {
+      setFormError(passwordError)
       return
     }
     if (confirm !== newPassword) {
@@ -96,8 +106,8 @@ export function ForgotPasswordPage() {
             <p className="text-sm text-ink2">
               Nhập email tài khoản của bạn để nhận mã xác nhận 6 số đặt lại mật khẩu.
             </p>
-            <Field label="Email">
-              {({ id }) => (
+            <Field label="Email" error={emailInput.blocked ? EMAIL_CHARACTERS_ERROR : undefined}>
+              {({ id, describedBy }) => (
                 <Input
                   id={id}
                   type="email"
@@ -105,7 +115,10 @@ export function ForgotPasswordPage() {
                   placeholder="ten@example.com"
                   value={email}
                   readOnly={forgot.isPending}
-                  onChange={(e) => setEmail(e.target.value)}
+                  aria-describedby={describedBy}
+                  aria-invalid={emailInput.blocked || undefined}
+                  onChange={emailInput.onChange}
+                  onPaste={emailInput.onPaste}
                 />
               )}
             </Field>
@@ -142,25 +155,35 @@ export function ForgotPasswordPage() {
                 />
               )}
             </Field>
-            <Field label="Mật khẩu mới" hint={`Ít nhất ${LIMITS.passwordMinChars} ký tự`}>
-              {({ id }) => (
+            <Field
+              label="Mật khẩu mới"
+              hint={`Ít nhất ${LIMITS.passwordMinChars} ký tự, dùng chữ không dấu`}
+              error={passwordInput.blocked ? PASSWORD_CHARACTERS_ERROR : undefined}
+            >
+              {({ id, describedBy }) => (
                 <PasswordInput
                   id={id}
                   autoComplete="new-password"
                   value={newPassword}
                   readOnly={reset.isPending}
-                  onChange={(e) => setNewPassword(e.target.value)}
+                  aria-describedby={describedBy}
+                  aria-invalid={passwordInput.blocked || undefined}
+                  onChange={passwordInput.onChange}
+                  onPaste={passwordInput.onPaste}
                 />
               )}
             </Field>
-            <Field label="Nhập lại mật khẩu mới">
-              {({ id }) => (
+            <Field label="Nhập lại mật khẩu mới" error={confirmInput.blocked ? PASSWORD_CHARACTERS_ERROR : undefined}>
+              {({ id, describedBy }) => (
                 <PasswordInput
                   id={id}
                   autoComplete="new-password"
                   value={confirm}
                   readOnly={reset.isPending}
-                  onChange={(e) => setConfirm(e.target.value)}
+                  aria-describedby={describedBy}
+                  aria-invalid={confirmInput.blocked || undefined}
+                  onChange={confirmInput.onChange}
+                  onPaste={confirmInput.onPaste}
                 />
               )}
             </Field>
