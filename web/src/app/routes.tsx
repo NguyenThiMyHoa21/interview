@@ -1,4 +1,4 @@
-import type { RouteObject } from 'react-router'
+import { Navigate, type RouteObject } from 'react-router'
 import { RouteErrorView } from '@/components/ErrorPages'
 import { AuthRoot, RequireAuth } from '@/features/auth/AuthRoot'
 import { AccountPage } from '@/pages/account'
@@ -77,7 +77,12 @@ export const routes: RouteObject[] = [
         children: [
           { path: '/login', element: <LoginPage /> }, // [11]
           { path: '/signup', element: <SignupPage /> }, // [11]
-          { path: '/forgot-password', element: <ForgotPasswordPage /> },
+          {
+            path: '/forgot-password',
+            element: import.meta.env.VITE_DISABLE_DEMO_PASSWORD_RESET === 'true'
+              ? <Navigate to="/login" replace />
+              : <ForgotPasswordPage />,
+          },
         ],
       },
     ],

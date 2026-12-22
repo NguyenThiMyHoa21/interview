@@ -1,0 +1,14 @@
+*
+!web/
+!web/**
+!backend-java/
+!backend-java/pom.xml
+!backend-java/src/
+!backend-java/src/**
+web/node_modules/
+web/dist/
+web/coverage/
+web/test-results/
+web/playwright-report/
+**/.env
+**/.env.*

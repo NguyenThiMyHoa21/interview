@@ -238,7 +238,7 @@ function AuthForm({ kind, next }: { kind: Kind; next: string }) {
           />
         )}
       </Field>
-      {kind === 'login' && (
+      {kind === 'login' && import.meta.env.VITE_DISABLE_DEMO_PASSWORD_RESET !== 'true' && (
         <div className="-mt-2 text-right">
           <Link
             to="/forgot-password"

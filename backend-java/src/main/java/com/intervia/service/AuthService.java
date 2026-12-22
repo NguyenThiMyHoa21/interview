@@ -45,6 +45,12 @@ public class AuthService {
     @Value("${intervia.auth.enabled:true}")
     private boolean authEnabled;
 
+    @Value("${intervia.auth.local-demo-enabled:true}")
+    private boolean localDemoEnabled = true;
+
+    @Value("${intervia.auth.secure-cookie:false}")
+    private boolean secureCookie;
+
     public String resolveCurrentUserId(HttpServletRequest request) {
         String sessionUserId = findUserIdFromCookie(request);
         if (sessionUserId != null) {
@@ -97,8 +103,8 @@ public class AuthService {
         if (doc.getRole() != null && !doc.getRole().isBlank()) {
             return doc.getRole().toUpperCase(Locale.ROOT);
         }
-        // Automatically promote primary existing owner account or first user to ADMIN
-        if ("hoami2113@gmail.com".equalsIgnoreCase(doc.getEmail())) {
+        // Preserve the owner role for older accounts in the local demo.
+        if (localDemoEnabled && "hoami2113@gmail.com".equalsIgnoreCase(doc.getEmail())) {
             doc.setRole("ADMIN");
             userRepository.save(doc);
             return "ADMIN";
@@ -128,8 +134,9 @@ public class AuthService {
                     "Email này đã được đăng ký.", Map.of("email", "Email này đã được đăng ký."));
         }
 
-        boolean isFirstUser = userRepository.count() == 0;
-        String assignedRole = (isFirstUser || "hoami2113@gmail.com".equalsIgnoreCase(email)) ? "ADMIN" : "USER";
+        boolean localAdmin = localDemoEnabled
+                && (userRepository.count() == 0 || "hoami2113@gmail.com".equalsIgnoreCase(email));
+        String assignedRole = localAdmin ? "ADMIN" : "USER";
 
         Instant now = Instant.now();
         UserDocument doc = UserDocument.builder()
@@ -174,6 +181,7 @@ public class AuthService {
     }
 
     public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest req) {
+        requireLocalPasswordReset();
         String email = normalizeEmail(req != null ? req.getEmail() : null);
         if (email.isEmpty() || !email.matches("^\\S+@\\S+\\.\\S+$")) {
             throw new ApiException("validation_error", HttpStatus.UNPROCESSABLE_ENTITY,
@@ -208,6 +216,7 @@ public class AuthService {
     }
 
     public void resetPassword(ResetPasswordRequest req) {
+        requireLocalPasswordReset();
         String email = normalizeEmail(req != null ? req.getEmail() : null);
         String code = req != null && req.getCode() != null ? req.getCode().trim() : "";
         String newPassword = req != null && req.getNew_password() != null ? req.getNew_password() : "";
@@ -347,6 +356,7 @@ public class AuthService {
 
         ResponseCookie cookie = ResponseCookie.from(SESSION_COOKIE, token)
                 .httpOnly(true)
+                .secure(secureCookie)
                 .path("/")
                 .sameSite("Lax")
                 .maxAge(Duration.ofDays(SESSION_TTL_DAYS))
@@ -357,11 +367,19 @@ public class AuthService {
     private void clearSessionCookie(HttpServletResponse response) {
         ResponseCookie cookie = ResponseCookie.from(SESSION_COOKIE, "")
                 .httpOnly(true)
+                .secure(secureCookie)
                 .path("/")
                 .sameSite("Lax")
                 .maxAge(0)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private void requireLocalPasswordReset() {
+        if (!localDemoEnabled) {
+            throw new ApiException("password_reset_unavailable", HttpStatus.FORBIDDEN,
+                    "Tính năng đặt lại mật khẩu chỉ có trong bản demo trên máy.");
+        }
     }
 
     private static boolean hasPrintableAscii(String value) {

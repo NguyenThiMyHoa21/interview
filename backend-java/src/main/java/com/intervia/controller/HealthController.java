@@ -1,5 +1,6 @@
 package com.intervia.controller;
 
+import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,7 +24,7 @@ public class HealthController {
     public ResponseEntity<Map<String, String>> health() {
         boolean dbOk = true;
         try {
-            mongoTemplate.getDb().getName();
+            mongoTemplate.executeCommand(new Document("ping", 1));
         } catch (Exception e) {
             dbOk = false;
         }

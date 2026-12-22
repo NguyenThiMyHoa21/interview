@@ -6,6 +6,7 @@ import com.intervia.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -48,6 +49,31 @@ class AuthSignupTest {
                 .andExpect(jsonPath("$.error.fields.email").isNotEmpty())
                 .andExpect(jsonPath("$.error.fields.password").isNotEmpty());
 
+        verifyNoInteractions(users, mongo);
+    }
+
+    @Test
+    void hostedSignupDoesNotGrantAdminToTheFirstAccount() throws Exception {
+        ReflectionTestUtils.setField(auth, "localDemoEnabled", false);
+
+        mvc.perform(post("/api/auth/signup")
+                        .contentType("application/json")
+                        .content("""
+                                {"email":"demo@example.com","password":"DemoPass!123"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.user.role").value("USER"));
+    }
+
+    @Test
+    void hostedPasswordResetCannotGenerateOrUseDemoCodes() throws Exception {
+        ReflectionTestUtils.setField(auth, "localDemoEnabled", false);
+
+        for (String path : new String[] {"/api/auth/forgot-password", "/api/auth/reset-password"}) {
+            mvc.perform(post(path).contentType("application/json").content("{}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code").value("password_reset_unavailable"));
+        }
         verifyNoInteractions(users, mongo);
     }
 }

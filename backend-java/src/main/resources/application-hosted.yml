@@ -1,0 +1,14 @@
+server:
+  port: ${PORT:10000}
+  forward-headers-strategy: framework
+
+spring:
+  data:
+    mongodb:
+      uri: ${MONGODB_URI}
+
+intervia:
+  auth:
+    enabled: true
+    local-demo-enabled: false
+    secure-cookie: true
